@@ -155,7 +155,7 @@ function makeRec(o){
 /* ========== DŹWIĘK ========== */
 let AC=null;
 function audio(){if(!AC){AC=new (window.AudioContext||window.webkitAudioContext)()}if(AC.state==='suspended')AC.resume();return AC}
-function tone(freq,dur,when=0,vol=.6,type='sine'){const a=audio(),o=a.createOscillator(),g=a.createGain();o.type=type;o.frequency.value=freq;
+function tone(freq,dur,when=0,vol=.6,type='sine'){if(sndMode()==='none')return;const a=audio(),o=a.createOscillator(),g=a.createGain();o.type=type;o.frequency.value=freq;
   const t=a.currentTime+when;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.01);g.gain.setValueAtTime(vol,t+dur-.03);g.gain.linearRampToValueAtTime(0,t+dur);
   o.connect(g).connect(a.destination);o.start(t);o.stop(t+dur+.02)}
 const beep3=()=>{for(let i=0;i<3;i++)tone(1200,.12,i*.25,.7,'square')};
@@ -170,8 +170,8 @@ function pickVoice(){const v=speechSynthesis.getVoices();voicePL=v.find(x=>x.lan
 if('speechSynthesis' in window){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
 /* Komunikaty głosowe w kolejce: nowy czeka, aż poprzedni się skończy (nic nie jest ucinane) */
 let sayChain=Promise.resolve();
-function say(t){if(S.settings.mute)return Promise.resolve();const p=sayChain.then(()=>sayNow(t));sayChain=p.catch(()=>{});return p}
-function sayNow(t){const limit=Math.max(6000,t.length*110);return new Promise(res=>{if(S.settings.mute)return res();if(N){const id=uid();nCb.tts[id]=res;N.speak(t,id);setTimeout(res,limit);return}if(!('speechSynthesis' in window))return res();const u=new SpeechSynthesisUtterance(t);
+function say(t){if(sndMode()!=='all')return Promise.resolve();const p=sayChain.then(()=>sayNow(t));sayChain=p.catch(()=>{});return p}
+function sayNow(t){const limit=Math.max(6000,t.length*110);return new Promise(res=>{if(sndMode()!=='all')return res();if(N){const id=uid();nCb.tts[id]=res;N.speak(t,id);setTimeout(res,limit);return}if(!('speechSynthesis' in window))return res();const u=new SpeechSynthesisUtterance(t);
   u.lang=S.settings.lang;if(voicePL)u.voice=voicePL;u.volume=1;u.rate=1;u.onend=u.onerror=()=>res();speechSynthesis.speak(u);setTimeout(res,limit)})}
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;const HAS_SR=!!(N||SR);
 let onceRec=null,onceRes=null;
@@ -516,12 +516,10 @@ function absorbTravel(r,k,est){const now=Date.now(),delta=est-r.items[k].sec;con
   r.warned=false;save();return{delta,cuts,uncovered:Math.max(0,Math.round(delta-take))}}
 const nameOf=it=>{const t=S.tasks.find(x=>x.id===it.taskId);return t?t.name:'zadanie'};
 function announceTravel(name,res){const m=Math.max(1,Math.round(res.delta/60));const r=S.run;
-  let txt=`Zmiana planu. ${name} wydłużył się o ${numUnit(m,'m','acc')}.`;
-  if(res.cuts.length)txt+=' Skracam: '+res.cuts.map(c=>`${c.name} o ${spokenDur(Math.round(c.sec/60)*60||c.sec)}`).join(', ')+'.';
-  if(res.uncovered>=30)txt+=` Nie da się w pełni nadrobić – zagrożone spóźnienie o ${spokenDur(Math.round(res.uncovered/60)*60||res.uncovered)}.`;
-  if(r&&res.cuts.some(c=>c.i===r.idx)){const it=r.items[r.idx];txt+=` ${curName()} kończy się teraz o ${spTime(r.taskStart+it.sec*1000)}.`}
+  // głosowo tylko krótko – szczegóły skróceń są na ekranie (baner, przebieg planu, historia sprawdzeń)
+  let txt=`Zmiana planu. ${name} wydłuży się o ${numUnit(m,'m','acc')}.`+(res.cuts.length?' Pozostałe kroki skróciłem.':'');
   if(r){txt+=' '+slackSpoken(r);r.lastSlack=slackMin(finalSlack(r));r.planMsg=`Zmiana planu: ${name} +${fmtMin(res.delta)}`+(res.cuts.length?`; skrócono ${res.cuts.map(c=>`${c.name} −${fmtMin(c.sec)}`).join(', ')}`:'');save()}
-  tone(700,.25);tone(900,.25,.3);setTimeout(()=>say(txt),700);toast('🔄 '+txt,8000)}
+  tone(700,.25);tone(900,.25,.3);setTimeout(()=>say(txt),700);toast('🔄 '+(r&&r.planMsg||txt),8000)}
 function renderTravelCard(){const el=$('gTravel');const r=S.run;if(!el||!r)return;const list=upcomingTravel(r);if(!list.length){el.innerHTML='';return}
   el.innerHTML=`<div class="card" onclick="openTravelHistory()" style="cursor:pointer">${list.map(({it,t,k})=>{const e=it.lastEst;const worse=e&&e>it.sec;
     return `<div class="row"><span style="font-size:22px">🚗</span><div class="grow"><b>${esc(t.name)}</b>
@@ -584,7 +582,14 @@ function askFinish(){const r=S.run;r.asking=true;r.finished=r.finished||Date.now
 function askQuestion(txt){const r=S.run;if(!r)return;r.askedAt=Date.now();save();
   say(txt).then(async()=>{if(!S.run||!S.run.asking)return;if(cmdOn)return;const a=await listenOnce('Czy zdążyłeś? Powiedz „tak” lub „nie”');
     if(a&&S.run&&S.run.asking){const t=a.toLowerCase();if(/\btak\b|zdąż/.test(t)&&!/\bnie\b/.test(t))finishRun(true);else if(/\bnie\b/.test(t))finishRun(false)}})}
-function finishRun(ok){const r=S.run;if(!r)return;if(N)N.cancelRunEnd();runEndSet=0;S.history.push({ts:r.started,deadline:r.deadline,finished:r.finished||Date.now(),ok,n:r.items.length,plan:r.planName||''});S.run=null;save();rearm();if(N)N.keepAwake(false);
+function runSlack(r){return r.manualSlack!=null?r.manualSlack:slackMin(r.deadline-(r.finished||Date.now()))}
+function renderSlack(){const r=S.run;if(!r)return;const v=runSlack(r),e=$('slackVal');if(!e)return;
+  e.textContent=v>0?`Zapas ${v} min`:v<0?`Opóźnienie ${-v} min`:'Na czas';e.style.color=v<0?'var(--bad)':v>0?'var(--ok)':'var(--acc)';
+  const i=$('slackIn');if(i&&document.activeElement!==i)i.value=v}
+function adjSlack(d){const r=S.run;if(!r)return;r.manualSlack=runSlack(r)+d;save();renderSlack()}
+function setSlack(v){const r=S.run;if(!r||v===''||isNaN(+v))return;r.manualSlack=Math.round(+v);save();renderSlack()}
+function resetSlack(){const r=S.run;delete r.manualSlack;save();renderGuard()}
+function finishRun(ok){const r=S.run;if(!r)return;if(N)N.cancelRunEnd();runEndSet=0;S.history.push({ts:r.started,deadline:r.deadline,finished:r.finished||Date.now(),ok,n:r.items.length,plan:r.planName||'',slack:runSlack(r),manual:r.manualSlack!=null});S.run=null;save();rearm();if(N)N.keepAwake(false);
   say(ok?'Brawo! Zapisane.':'Zapisane. Następnym razem się uda.');renderGuard();renderHome();renderTasks();setTimeout(()=>go('home'),1500)}
 function abortRun(){sheetConfirm('Przerwać pilnowanie? (bez zapisu w historii)',()=>{if(N)N.cancelRunEnd();runEndSet=0;S.run=null;save();rearm();closeSheet();renderGuard();renderHome()})}
 
@@ -593,8 +598,12 @@ function renderGuard(){const el=$('guard');const r=S.run;setTimeout(()=>el.query
     el.innerHTML=(ap?`<div class="card" style="text-align:center"><div class="mut">Budzik za</div><div class="big" data-alarm>–</div><div class="mut">${esc(ap.name)} · start ${fmtOcc(a.at)} · koniec ${hhmm(a.deadline)}</div><p class="mut">${N?'Możesz zamknąć aplikację – budzik sam ją otworzy.':'Zostaw aplikację otwartą. Ekran pozostanie włączony.'}</p><button class="ghost" onclick="skipNext()">Pomiń ten budzik</button></div>${N?'<div data-perms></div>':''}`
       :`<div class="card" style="text-align:center"><p>Brak aktywnego budzika.</p><button class="pri" style="width:100%;padding:14px" onclick="go('plan')">🗓️ Do planów</button></div>`)
       +(ready.length?`<div class="card"><div class="mut">Zacznij plan teraz</div>${ready.map(p=>`<div class="pitem"><span class="grow">${esc(p.name)} <span class="mut">${fmtMin(planTotal(p))}</span></span><button onclick="startRun('${p.id}',null,false)">▶</button></div>`).join('')}</div>`:'');return}
-  if(r.asking){el.innerHTML=`<div class="card" style="text-align:center;padding:30px 14px"><div style="font-size:60px">🏁</div><h2>Czy zdążyłeś?</h2><p class="mut">Termin: ${hhmm(r.deadline)} · koniec zadań: ${hhmm(r.finished)}</p>${(()=>{const fm=slackMin(r.deadline-r.finished);return `<div style="font-size:30px;font-weight:800;margin:6px 0 14px;color:${fm<0?'var(--bad)':'var(--ok)'}">${fm>0?`Zapas ${fm} min`:fm<0?`Opóźnienie ${-fm} min`:'Dokładnie na czas'}</div>`})()}
-    <div class="row"><button class="ok grow" style="padding:18px;font-size:20px" onclick="finishRun(true)">Tak 👍</button><button class="bad grow" style="padding:18px;font-size:20px" onclick="finishRun(false)">Nie 👎</button></div></div>`+progressHtml(r,true);return}
+  if(r.asking){el.innerHTML=`<div class="card" style="text-align:center;padding:30px 14px"><div style="font-size:60px">🏁</div><h2>Czy zdążyłeś?</h2><p class="mut">Termin: ${hhmm(r.deadline)} · koniec zadań: ${hhmm(r.finished)}</p><div class="mut" style="margin-top:6px">Zapas / opóźnienie – popraw, jeśli w rzeczywistości było inaczej</div>
+    <div class="row" style="justify-content:center;margin:6px 0 4px"><button style="width:56px;font-size:22px" onclick="adjSlack(-1)">−</button>
+      <div id="slackVal" style="font-size:28px;font-weight:800;min-width:190px"></div><button style="width:56px;font-size:22px" onclick="adjSlack(1)">+</button></div>
+    <div class="row" style="justify-content:center;margin-bottom:14px"><input id="slackIn" type="number" step="1" style="width:90px;text-align:center" oninput="setSlack(this.value)"><span class="mut">min (ujemne = opóźnienie)</span>
+      ${r.manualSlack!=null?`<button class="ghost" onclick="resetSlack()">↺ wylicz</button>`:''}</div>
+    <div class="row"><button class="ok grow" style="padding:18px;font-size:20px" onclick="finishRun(true)">Tak 👍</button><button class="bad grow" style="padding:18px;font-size:20px" onclick="finishRun(false)">Nie 👎</button></div></div>`+progressHtml(r,true);renderSlack();return}
   ensurePlanEnds(r);const it=r.items[r.idx];const nx=r.items[r.idx+1];const nt=nx&&S.tasks.find(x=>x.id===nx.taskId);
   el.innerHTML=`${r.lateMsg?`<div class="card" style="background:#7f1d1d;color:#fff;text-align:center;margin-top:0">⚠️ ${esc(r.lateMsg)}</div>`:''}${r.planMsg?`<div class="card" style="background:#78350f;color:#fff;text-align:center;margin-top:0" onclick="openTravelHistory()">🔄 ${esc(r.planMsg)}</div>`:''}
   <div style="text-align:center"><div class="mut">Zadanie ${r.idx+1} z ${r.items.length}</div><h2 style="font-size:28px;margin:4px 0">${esc(curName())}</h2>
@@ -613,6 +622,7 @@ function renderGuard(){const el=$('guard');const r=S.run;setTimeout(()=>el.query
   el.querySelector('button[onclick="abortRun()"]').insertAdjacentHTML('beforebegin',progressHtml(r,progOpen));renderTravelCard();tick()}
 
 /* ========== HISTORIA ========== */
+const histSlack=h=>h.slack!=null?h.slack:Math.round((h.deadline-h.finished)/60000);
 function renderHome(){
   const H=S.history.slice().sort((a,b)=>a.ts-b.ts);const now=Date.now(),D=864e5;
   const last30=H.filter(h=>h.ts>now-30*D);$('stPct').textContent=last30.length?Math.round(100*last30.filter(h=>h.ok).length/last30.length)+'%':'–';
@@ -621,11 +631,11 @@ function renderHome(){
     const c=hs.length?(hs.every(h=>h.ok)?'ok':'bad'):'';days+=`<i class="${c}" title="${d.toLocaleDateString('pl')}"></i>`}$('days').innerHTML=days;
   // wykres zapasu
   const L=H.slice(-14);if(!L.length){$('chart').innerHTML='<p class="mut">Brak danych – pierwszy pilnowany poranek pojawi się tutaj.</p>'}
-  else{const v=L.map(h=>Math.round((h.deadline-h.finished)/60000));const mx=Math.max(5,...v.map(Math.abs));const W=320,Hh=140,mid=Hh/2,bw=W/14;
+  else{const v=L.map(histSlack);const mx=Math.max(5,...v.map(Math.abs));const W=320,Hh=140,mid=Hh/2,bw=W/14;
     $('chart').innerHTML=`<svg viewBox="0 0 ${W} ${Hh+16}" width="100%"><line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#475569"/>${v.map((x,i)=>{const h=Math.abs(x)/mx*(mid-14);const ok=L[i].ok;
       return `<rect x="${i*bw+3}" y="${x>=0?mid-h:mid}" width="${bw-6}" height="${Math.max(1,h)}" rx="3" fill="${ok?'#22c55e':'#ef4444'}"/><text x="${i*bw+bw/2}" y="${x>=0?mid-h-3:mid+h+11}" font-size="9" fill="#94a3b8" text-anchor="middle">${x}</text>`}).join('')}
       <text x="0" y="${Hh+12}" font-size="9" fill="#94a3b8">${new Date(L[0].ts).toLocaleDateString('pl')}</text><text x="${W}" y="${Hh+12}" font-size="9" fill="#94a3b8" text-anchor="end">${new Date(L[L.length-1].ts).toLocaleDateString('pl')}</text></svg>`}
-  $('histList').innerHTML='<div class="mut">Historia</div>'+(H.slice(-10).reverse().map((h,i)=>`<div class="pitem"><span style="font-size:20px">${h.ok?'✅':'❌'}</span><span class="grow">${new Date(h.ts).toLocaleDateString('pl',{weekday:'short',day:'numeric',month:'short'})}${h.plan?`<div class="mut" style="font-size:12px">${esc(h.plan)}</div>`:''}</span><span class="mut">termin ${hhmm(h.deadline)} · koniec ${hhmm(h.finished)}</span><button class="ghost" onclick="delHist(${h.ts})">✕</button></div>`).join('')||'<p class="mut">Pusto</p>');
+  $('histList').innerHTML='<div class="mut">Historia</div>'+(H.slice(-10).reverse().map((h,i)=>`<div class="pitem"><span style="font-size:20px">${h.ok?'✅':'❌'}</span><span class="grow">${new Date(h.ts).toLocaleDateString('pl',{weekday:'short',day:'numeric',month:'short'})}${h.plan?`<div class="mut" style="font-size:12px">${esc(h.plan)}</div>`:''}</span><span class="mut" style="text-align:right">termin ${hhmm(h.deadline)}<br><b style="color:${histSlack(h)<0?'var(--bad)':'var(--ok)'}">${histSlack(h)>0?'+':''}${histSlack(h)} min</b>${h.manual?' ✎':''}</span><button class="ghost" onclick="delHist(${h.ts})">✕</button></div>`).join('')||'<p class="mut">Pusto</p>');
   const nc=$('nextCard');
   if(S.run)nc.innerHTML=`<b>🛡️ Pilnowanie w toku</b><div class="mut">${esc(curName())}</div><button class="pri" style="margin-top:8px" onclick="go('guard')">Pokaż</button>`;
   else if(S.alarm&&planById(S.alarm.planId))nc.innerHTML=`<div class="mut">Następny budzik</div><div class="big">${hhmm(S.alarm.at)}</div><div class="mut">${new Date(S.alarm.at).toLocaleDateString('pl',{weekday:'long',day:'numeric',month:'long'})} · ${esc(planById(S.alarm.planId).name)} · koniec ${hhmm(S.alarm.deadline)}</div>`;
@@ -636,14 +646,14 @@ function delHist(ts){sheetConfirm('Usunąć wpis z historii?',()=>{S.history=S.h
 function openSettings(){const s=S.settings;sheet(`<h2>Ustawienia</h2>
   <label>Szacowanie czasu zadania z pomiarów</label><select id="sE">${[['avg','Średnia'],['median','Mediana'],['p80','80. percentyl (bezpieczniej)'],['max','Najdłuższy pomiar']].map(([v,l])=>`<option value="${v}" ${s.estimate===v?'selected':''}>${l}</option>`).join('')}</select>
   <label>Dodatkowy zapas czasu: <b id="sBv">${s.buffer}</b>%</label><input type="range" id="sB" min="0" max="50" step="5" value="${s.buffer}" oninput="$('sBv').textContent=this.value">
-  <label><input type="checkbox" id="sM" ${s.mute?'':'checked'} style="width:auto"> Komunikaty głosowe (można też wyciszyć przyciskiem 🔊 u góry)</label>
+  <label>Dźwięk (przycisk 🔊 u góry przełącza kolejno)</label><select id="sM">${Object.entries(SND).map(([k,[ic,l]])=>`<option value="${k}" ${sndMode()===k?'selected':''}>${ic} ${l}</option>`).join('')}</select>
   <label><input type="checkbox" id="sL" ${s.learn?'checked':''} style="width:auto"> Ucz się z trybu pilnowania (przycisk „Gotowe” zapisuje rzeczywisty czas)</label>
   <label>Klucz Google API (Routes API)</label><input id="sK" value="${esc(s.apiKey)}" placeholder="AIza…">
   <div class="mut">Klucz z console.cloud.google.com z włączonym „Routes API”. Przechowywany tylko na tym telefonie.</div>
   <div class="row" style="margin-top:12px"><button class="grow" onclick="testSound()">🔊 Test dźwięków</button><button class="grow" onclick="exportData()">📋 Kopia danych</button></div>
   <div class="row" style="margin-top:8px"><button class="grow" onclick="importData()">📥 Przywróć dane</button></div>
   <button class="pri" style="width:100%;margin-top:14px" onclick="saveSettings()">Zapisz</button>${N?'<h2>Budzik</h2><div data-perms></div>':''}`);document.querySelectorAll('#sheetBody [data-perms]').forEach(e=>renderPerms(e))}
-function saveSettings(){Object.assign(S.settings,{estimate:$('sE').value,buffer:+$('sB').value,learn:$('sL').checked,mute:!$('sM').checked,apiKey:$('sK').value.trim()});save();closeSheet();renderTasks();renderPlan();renderMute()}
+function saveSettings(){Object.assign(S.settings,{estimate:$('sE').value,buffer:+$('sB').value,learn:$('sL').checked,sound:$('sM').value,apiKey:$('sK').value.trim()});delete S.settings.mute;save();closeSheet();renderTasks();renderPlan();renderMute()}
 function testSound(){audio();beep3();setTimeout(beepLong,1200);setTimeout(()=>say('Teraz: prysznic. Masz 10 minut.'),3200)}
 function exportData(){const t=JSON.stringify({tasks:S.tasks,history:S.history,plans:S.plans,settings:{...S.settings,apiKey:''}});
   sheet(`<h2>Kopia danych</h2><textarea id="exp" style="width:100%;height:200px;background:#273449;color:#e2e8f0;border-radius:10px">${esc(t)}</textarea><div class="row" style="margin-top:8px"><button class="pri grow" onclick="if(N){N.copy($('exp').value);toast('Skopiowano');return}navigator.clipboard.writeText($('exp').value).then(()=>toast('Skopiowano'),()=>{$('exp').select();toast('Zaznaczono – skopiuj ręcznie')})">Kopiuj</button><button class="grow" onclick="closeSheet()">Zamknij</button></div>`)}
@@ -658,9 +668,14 @@ function go(v){document.querySelectorAll('.view').forEach(e=>e.classList.toggle(
   $('fab').style.display=$('fab2').style.display=v==='data'?'block':'none';$('ttl').textContent={home:'Zdążę!',data:'Pomiary',plan:'Plan',guard:'Pilnowanie'}[v];if(v==='guard')renderGuard();if(v==='plan')renderPlan();window.scrollTo(0,0)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{audio();go(b.dataset.v)});
 $('voiceBtn').onclick=()=>{audio();toggleVoice()};
-function toggleMute(){S.settings.mute=!S.settings.mute;save();renderMute();
-  if(S.settings.mute){if(N)N.speak('',uid());else try{speechSynthesis.cancel()}catch(e){}toast('🔇 Głos wyciszony – sygnały dźwiękowe zostają')}else{toast('🔊 Głos włączony');say('Głos włączony.')}}
-function renderMute(){const b=$('muteBtn');if(b){b.textContent=S.settings.mute?'🔇':'🔊';b.style.color=S.settings.mute?'var(--bad)':''}}
+/* Dźwięk: 'all' = głos i sygnały, 'beeps' = tylko sygnały (bez głosu), 'none' = całkowita cisza */
+const SND={all:['🔊','Głos i sygnały'],beeps:['🔔','Tylko sygnały (bez głosu)'],none:['🔇','Wyciszone – bez głosu i sygnałów']};
+function sndMode(){return S.settings.sound||(S.settings.mute?'beeps':'all')}
+function setSound(m){S.settings.sound=m;delete S.settings.mute;save();renderMute();
+  if(m!=='all'){if(N)N.speak('',uid());else try{speechSynthesis.cancel()}catch(e){}}
+  toast(SND[m][0]+' '+SND[m][1]+(m==='none'?' (budzik systemowy nadal zadzwoni)':''));if(m==='all')say('Głos włączony.');else if(m==='beeps')tone(990,.12)}
+function toggleMute(){const o=['all','beeps','none'];setSound(o[(o.indexOf(sndMode())+1)%3])}
+function renderMute(){const b=$('muteBtn');if(b){const m=sndMode();b.textContent=SND[m][0];b.title='Dźwięk: '+SND[m][1];b.style.color=m==='none'?'var(--bad)':m==='beeps'?'var(--warn)':''}}
 function renderAll(){renderMute();renderTasks();renderPlan();renderGuard();renderHome()}
 
 /* ========== ZEGAR GŁÓWNY ========== */
