@@ -579,15 +579,25 @@ const meText=v=>v==null?'':v===0?'⏳ czeka na swoją godzinę':`⏳ maks. ${v} 
 function beginItem(r,ts){r.taskStart=ts;r.waiting=false;const it=r.items[r.idx];if(!it)return;
   const me=maxEarly(it);if(me!=null){const ps=it.planEnd-it.sec*1000-me*60000;if(ps>ts+30000){r.taskStart=ps;r.waiting=true}}it.aStart=r.taskStart}
 const isTravelItem=it=>{const t=S.tasks.find(x=>x.id===it.taskId);return t&&t.type==='travel'};
+let ridStart=0;
 function openRunItem(k){const r=S.run;if(!r||r.asking||k<r.idx)return;const it=r.items[k],cur=k===r.idx&&!r.waiting;const el=cur?Math.round((Date.now()-r.taskStart)/1000):0;
+  ridStart=k===r.idx?r.taskStart:projStart(r,k);
   sheet(`<h2>${isTravelItem(it)?'🚗 ':''}${esc(nameOf(it))}</h2>
   <div class="mut">Plan: ${hhmm(it.p0s)}–${hhmm(it.p0e)} · ${fmtMin(it.orig||it.sec)}${cur?` · trwa już ${fmtDur(el)}`:''}</div>
+  <div class="mut" style="margin-top:8px">${cur?'Rozpoczęte':k===r.idx?'Start (po oczekiwaniu)':'Przewidywany start'}: <b>${hhmm(ridStart)}</b></div>
   <label>Czas trwania</label>
-  <div class="row"><button onclick="ridAdj(-5)">−5</button><button onclick="ridAdj(-1)">−1</button><input id="ridMin" type="number" min="0" step="0.5" value="${+(it.sec/60).toFixed(1)}" style="text-align:center;font-size:20px" class="grow"><span class="mut">min</span><button onclick="ridAdj(1)">+1</button><button onclick="ridAdj(5)">+5</button></div>
+  <div class="row"><button onclick="ridAdj(-5)">−5</button><button onclick="ridAdj(-1)">−1</button><input id="ridMin" type="number" min="0" step="0.5" value="${+(it.sec/60).toFixed(1)}" oninput="ridFromMin()" style="text-align:center;font-size:20px" class="grow"><span class="mut">min</span><button onclick="ridAdj(1)">+1</button><button onclick="ridAdj(5)">+5</button></div>
+  <label>…albo godzina końca</label>
+  <div class="row"><input id="ridEnd" type="time" value="${hhmm(ridStart+it.sec*1000)}" oninput="ridFromEnd()" style="font-size:20px;text-align:center" class="grow"><span class="mut" id="ridEndInfo"></span></div>
   <label style="margin-top:12px"><input type="checkbox" id="ridKeep" checked style="width:auto"> Zachowaj termin – przy wydłużeniu skróć pozostałe zadania</label>
   ${k>r.idx||r.waiting?`<label>⏳ Maksymalny zapas przed uruchomieniem</label><div class="row"><input id="ridWait" type="number" min="0" step="1" placeholder="bez limitu" value="${maxEarly(it)??''}" style="width:120px;text-align:center"><span class="mut grow">min · puste = startuje od razu, 0 = dokładnie o swojej godzinie</span></div>`:''}
   <div class="row" style="margin-top:14px"><button class="grow" onclick="closeSheet()">Anuluj</button><button class="pri grow" onclick="ridSave(${k})">Zapisz i przeplanuj</button></div>`)}
-function ridAdj(d){const e=$('ridMin');e.value=Math.max(0,(+e.value||0)+d)}
+function ridAdj(d){const e=$('ridMin');e.value=Math.max(0,(+e.value||0)+d);ridFromMin()}
+function ridFromMin(){const v=parseFloat($('ridMin').value);if(v>=0){$('ridEnd').value=hhmm(ridStart+v*60000);$('ridEndInfo').textContent=''}}
+/* godzina końca → czas trwania (najbliższe wystąpienie tej godziny po starcie zadania) */
+function ridFromEnd(){const hm=$('ridEnd').value;if(!hm)return;let end=atTime(new Date(ridStart),hm);if(end<ridStart-12*3600e3)end+=864e5;
+  const info=$('ridEndInfo');if(end<=ridStart){info.textContent='przed startem!';info.style.color='var(--bad)';return}
+  info.textContent='';$('ridMin').value=+((end-ridStart)/60000).toFixed(1)}
 function ridSave(k){const v=parseFloat($('ridMin').value);if(!(v>=0))return toast('Podaj czas w minutach');const w=$('ridWait');applyDuration(k,Math.round(v*60),$('ridKeep').checked,w?(w.value===''?'none':Math.max(0,Math.round(+w.value))):null);closeSheet()}
 function applyDuration(k,newSec,keep,wait){const r=S.run;if(!r)return;const now=Date.now(),it=r.items[k];
   const running=k===r.idx&&!r.waiting;if(running)newSec=Math.max(newSec,Math.ceil((now-r.taskStart)/1000)+10);
