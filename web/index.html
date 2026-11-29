@@ -414,7 +414,7 @@ function renderPlan(keep){const el=$('planView');const p=EP();if(!p){editPlanId=
   ${cf.length?`<div class="card" style="border:1px solid var(--bad)"><b>⚠️ Kolizja z innymi planami</b>${cf.map(c=>`<p class="mut" style="margin:6px 0 0">• ${conflictText(c)}</p>`).join('')}<p class="mut" style="font-size:12px">Wcześniejszy plan ma pierwszeństwo – drugi zostanie pominięty, jeśli w jego godzinie startu pierwszy będzie jeszcze trwał.</p></div>`:''}
   <div class="card"><div id="pItems">${sch.length?sch.map((it,i)=>{const t=S.tasks.find(x=>x.id===it.taskId);return `<div class="pitem"><span class="time" data-st="${i}">${p.repeat==='none'?(i+1)+'.':hhmm(it.start)}</span><span class="pname">${t&&t.type==='travel'?'🚗 ':''}${esc(t?t.name:'?')}</span>
     <input type="number" min="0" step="0.5" value="${+(it.sec/60).toFixed(1)}" onchange="planSet(${i},this.value)" title="minuty"><span class="mut">min</span>
-    <button class="ghost" onclick="planWait(${i})" title="Czekaj na swoją godzinę, jeśli jest zapas" style="${it.wait?'color:var(--acc);background:#0c4a6e':''}">⏳</button><button class="ghost" onclick="planRefresh(${i})" title="Weź szacunek z pomiarów">↻</button><button class="ghost" onclick="planMove(${i},-1)">▲</button><button class="ghost" onclick="planMove(${i},1)">▼</button><button class="ghost" onclick="planDel(${i})">✕</button></div>`}).join('')
+    <button class="ghost" onclick="planWait(${i})" title="Maksymalny zapas przed uruchomieniem" style="white-space:nowrap;${maxEarly(it)!=null?'color:var(--acc);background:#0c4a6e':''}">⏳${maxEarly(it)!=null?maxEarly(it):''}</button><button class="ghost" onclick="planRefresh(${i})" title="Weź szacunek z pomiarów">↻</button><button class="ghost" onclick="planMove(${i},-1)">▲</button><button class="ghost" onclick="planMove(${i},1)">▼</button><button class="ghost" onclick="planDel(${i})">✕</button></div>`}).join('')
     :'<p class="mut">Dodaj zadania w kolejności wykonywania. Czasy wezmą się z pomiarów (możesz je zmienić).</p>'}</div>
     <div class="row" style="margin-top:10px"><select id="pAdd" class="grow">${S.tasks.length?S.tasks.map(t=>`<option value="${t.id}">${t.type==='travel'?'🚗 ':''}${esc(t.name)} (${t.samples.length?fmtMin(estimate(t)):'?'})</option>`).join(''):'<option value="">— najpierw dodaj zadania w Pomiarach —</option>'}</select><button onclick="planAdd()">Dodaj</button></div></div>
   <div class="card" id="pSummary">${summaryHtml()}</div>
@@ -452,7 +452,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 function startRun(planId,deadline,fromAlarm){
   const p=planById(planId);if(!p||!p.items.length)return toast('Plan jest pusty');
   const now=Date.now();if(!deadline)deadline=now+planTotal(p)*1000;const sch=schedule(p,deadline);
-  S.run={planId:p.id,planName:p.name,items:sch.map(i=>({taskId:i.taskId,sec:i.sec,wait:!!i.wait})),idx:0,taskStart:now,deadline,warned:false,half:false,announced:!fromAlarm,asking:false,started:now,lateMsg:''};
+  S.run={planId:p.id,planName:p.name,items:sch.map(i=>({taskId:i.taskId,sec:i.sec,maxEarly:maxEarly(i)})),idx:0,taskStart:now,deadline,warned:false,half:false,announced:!fromAlarm,asking:false,started:now,lateMsg:''};
   ensurePlanEnds(S.run);ensureP0(S.run);S.run.items[0].aStart=now;
   if(fromAlarm&&p.repeat==='once')p.enabled=false;
   editPlanId=null;save();rearm();requestWake();go('guard');renderGuard();
@@ -553,7 +553,7 @@ function progressHtml(r,open){ensureP0(r);const done=r.asking?r.items.length:r.i
     const tap=st!=='done'&&!r.asking?` onclick="openRunItem(${i})" style="cursor:pointer;`:` style="`;
     return `<div class="pitem"${tap}align-items:flex-start;${st==='cur'?'background:#0c4a6e55;border-radius:10px;padding:8px;margin:2px -8px;border:1px solid var(--acc)':''}${st==='done'?'opacity:.85':''}">
       <span style="font-size:18px;width:24px;text-align:center">${st==='done'?'✅':st==='cur'?'▶️':'⚪'}</span>
-      <div class="grow"><div style="font-weight:600">${nm}${it.wait?' <span title="czeka na swoją godzinę">⏳</span>':''}${st==='cur'?` <span class="pill" style="background:var(--acc);color:#04263a">${r.waiting?'czeka':'teraz'}</span>`:''}${st!=='done'&&!r.asking?' <span class="mut" style="font-weight:400">✎</span>':''}</div>
+      <div class="grow"><div style="font-weight:600">${nm}${maxEarly(it)!=null?` <span class="pill" title="maksymalny zapas przed uruchomieniem">⏳${maxEarly(it)?' '+maxEarly(it)+' min':''}</span>`:''}${st==='cur'?` <span class="pill" style="background:var(--acc);color:#04263a">${r.waiting?'czeka':'teraz'}</span>`:''}${st!=='done'&&!r.asking?' <span class="mut" style="font-weight:400">✎</span>':''}</div>
         <div class="mut" style="font-size:13px">Plan: ${hhmm(it.p0s)}–${hhmm(it.p0e)} · ${fmtMin(pDur)}</div>${act}</div></div>`}).join('');
   return `<div class="card"><div class="row" onclick="toggleProgress()" style="cursor:pointer"><b class="grow">📋 Przebieg planu</b><span class="mut">${Math.min(done,r.items.length)}/${r.items.length} zakończone</span><span id="progArrow" style="font-size:18px;width:20px;text-align:center">${open?'▾':'▸'}</span></div>
     <div id="progBody" style="display:${open?'block':'none'};margin-top:6px">${rows}</div></div>`}
@@ -574,8 +574,10 @@ window.__runEnd=()=>{go('guard');const r=S.run;if(!r)return;if(!r.asking)catchUp
 /* zaktualizowany plan: godziny końca pozostałych kroków liczone wstecz od terminu */
 function replanEnds(r){let t=r.deadline;for(let i=r.items.length-1;i>r.idx;i--){r.items[i].planEnd=t;t-=r.items[i].sec*1000}const cur=r.items[r.idx];if(cur)cur.planEnd=Math.min(cur.planEnd,t)}
 /* rozpoczęcie kroku r.idx o czasie ts – jeśli krok ma „czekaj na swoją godzinę” i jest zapas, startuje o swojej godzinie */
+const maxEarly=it=>it.maxEarly!=null&&it.maxEarly!==''?+it.maxEarly:(it.wait?0:null);
+const meText=v=>v==null?'':v===0?'⏳ czeka na swoją godzinę':`⏳ maks. ${v} min wcześniej`;
 function beginItem(r,ts){r.taskStart=ts;r.waiting=false;const it=r.items[r.idx];if(!it)return;
-  if(it.wait){const ps=it.planEnd-it.sec*1000;if(ps>ts+30000){r.taskStart=ps;r.waiting=true}}it.aStart=r.taskStart}
+  const me=maxEarly(it);if(me!=null){const ps=it.planEnd-it.sec*1000-me*60000;if(ps>ts+30000){r.taskStart=ps;r.waiting=true}}it.aStart=r.taskStart}
 const isTravelItem=it=>{const t=S.tasks.find(x=>x.id===it.taskId);return t&&t.type==='travel'};
 function openRunItem(k){const r=S.run;if(!r||r.asking||k<r.idx)return;const it=r.items[k],cur=k===r.idx&&!r.waiting;const el=cur?Math.round((Date.now()-r.taskStart)/1000):0;
   sheet(`<h2>${isTravelItem(it)?'🚗 ':''}${esc(nameOf(it))}</h2>
@@ -583,25 +585,31 @@ function openRunItem(k){const r=S.run;if(!r||r.asking||k<r.idx)return;const it=r
   <label>Czas trwania</label>
   <div class="row"><button onclick="ridAdj(-5)">−5</button><button onclick="ridAdj(-1)">−1</button><input id="ridMin" type="number" min="0" step="0.5" value="${+(it.sec/60).toFixed(1)}" style="text-align:center;font-size:20px" class="grow"><span class="mut">min</span><button onclick="ridAdj(1)">+1</button><button onclick="ridAdj(5)">+5</button></div>
   <label style="margin-top:12px"><input type="checkbox" id="ridKeep" checked style="width:auto"> Zachowaj termin – przy wydłużeniu skróć pozostałe zadania</label>
-  ${k>r.idx||r.waiting?`<label><input type="checkbox" id="ridWait" ${it.wait?'checked':''} style="width:auto"> ⏳ Nie zaczynaj przed swoją godziną – przy zapasie czekaj</label>`:''}
+  ${k>r.idx||r.waiting?`<label>⏳ Maksymalny zapas przed uruchomieniem</label><div class="row"><input id="ridWait" type="number" min="0" step="1" placeholder="bez limitu" value="${maxEarly(it)??''}" style="width:120px;text-align:center"><span class="mut grow">min · puste = startuje od razu, 0 = dokładnie o swojej godzinie</span></div>`:''}
   <div class="row" style="margin-top:14px"><button class="grow" onclick="closeSheet()">Anuluj</button><button class="pri grow" onclick="ridSave(${k})">Zapisz i przeplanuj</button></div>`)}
 function ridAdj(d){const e=$('ridMin');e.value=Math.max(0,(+e.value||0)+d)}
-function ridSave(k){const v=parseFloat($('ridMin').value);if(!(v>=0))return toast('Podaj czas w minutach');const w=$('ridWait');applyDuration(k,Math.round(v*60),$('ridKeep').checked,w?w.checked:null);closeSheet()}
+function ridSave(k){const v=parseFloat($('ridMin').value);if(!(v>=0))return toast('Podaj czas w minutach');const w=$('ridWait');applyDuration(k,Math.round(v*60),$('ridKeep').checked,w?(w.value===''?'none':Math.max(0,Math.round(+w.value))):null);closeSheet()}
 function applyDuration(k,newSec,keep,wait){const r=S.run;if(!r)return;const now=Date.now(),it=r.items[k];
   const running=k===r.idx&&!r.waiting;if(running)newSec=Math.max(newSec,Math.ceil((now-r.taskStart)/1000)+10);
-  const delta=newSec-it.sec;it.sec=newSec;if(wait!=null)it.wait=wait;const cuts=[];let uncovered=0;
+  const delta=newSec-it.sec;it.sec=newSec;if(wait!=null){delete it.wait;it.maxEarly=wait==='none'?null:wait}const cuts=[];let uncovered=0;
   if(delta>0&&keep){const pool=[];
     for(let i=r.idx;i<r.items.length;i++){if(i===k||isTravelItem(r.items[i]))continue;
       const len=i===r.idx&&!r.waiting?Math.max(0,(r.taskStart+r.items[i].sec*1000-now)/1000):r.items[i].sec;if(len>0)pool.push({i,len})}
     pool.forEach(p=>p.can=Math.max(0,p.len-Math.max(60,p.len*.3)));const canTot=pool.reduce((a,p)=>a+p.can,0),take=Math.min(delta,canTot);
     pool.forEach(p=>{const c=canTot?Math.round(take*p.can/canTot):0;if(c>0){r.items[p.i].sec-=c;cuts.push({name:nameOf(r.items[p.i]),sec:c})}});uncovered=Math.max(0,delta-take)}
   replanEnds(r);
-  if(r.waiting){const c=r.items[r.idx],ps=c.planEnd-c.sec*1000;if(!c.wait||ps<=now+30000){r.waiting=false;r.taskStart=now}else r.taskStart=ps;c.aStart=r.taskStart}
+  if(r.waiting){const c=r.items[r.idx],ps=c.planEnd-c.sec*1000;const me=maxEarly(c);const ps2=me==null?0:ps-me*60000;if(me==null||ps2<=now+30000){r.waiting=false;r.taskStart=now}else r.taskStart=ps2;c.aStart=r.taskStart}
   const c=r.items[r.idx],left=(r.taskStart+c.sec*1000-now)/1000;r.warned=left<=30;r.half=(now-r.taskStart)/1000>=c.sec/2;
   r.planMsg=`Zmieniono: ${nameOf(it)} ${fmtMin(newSec)}`+(cuts.length?`; skrócono ${cuts.map(x=>`${x.name} −${fmtMin(x.sec)}`).join(', ')}`:'')+(uncovered>=30?`; nienadrobione ${fmtMin(uncovered)}`:'');
   save();renderGuard();tone(880,.12);
   say(`Zmieniono czas: ${nameOf(it)}, ${spokenDur(newSec,'nom')}.`+(cuts.length?' Pozostałe kroki skróciłem.':'')+' '+slackSpoken(r))}
-function planWait(i){const it=EP().items[i];it.wait=!it.wait;save();renderPlan();toast(it.wait?'⏳ Krok poczeka na swoją godzinę, jeśli będzie zapas':'Krok zacznie się od razu po poprzednim')}
+function planWait(i){const it=EP().items[i];const t=S.tasks.find(x=>x.id===it.taskId);
+  sheet(`<h2>⏳ ${esc(t?t.name:'Zadanie')}</h2><label>Maksymalny zapas przed uruchomieniem</label>
+  <div class="row"><input id="pwMin" type="number" min="0" step="1" placeholder="bez limitu" value="${maxEarly(it)??''}" style="width:120px;text-align:center;font-size:20px"><span class="mut">min</span></div>
+  <p class="mut">Jeśli poprzednie kroki skończą się wcześniej, to zadanie zacznie się najwyżej tyle minut przed swoją godziną z planu – przy większym zapasie aplikacja odlicza czas do startu.<br>Puste = startuje od razu po poprzednim · 0 = dokładnie o swojej godzinie.</p>
+  <div class="row" style="flex-wrap:wrap;gap:6px">${[['','bez limitu'],[0,'0'],[5,'5'],[10,'10'],[15,'15']].map(([v,l])=>`<button class="grow" onclick="$('pwMin').value='${v}'">${l}</button>`).join('')}</div>
+  <div class="row" style="margin-top:12px"><button class="grow" onclick="closeSheet()">Anuluj</button><button class="pri grow" onclick="planWaitSave(${i})">Zapisz</button></div>`)}
+function planWaitSave(i){const it=EP().items[i];const v=$('pwMin').value;delete it.wait;it.maxEarly=v===''?null:Math.max(0,Math.round(+v));save();closeSheet();renderPlan();toast(meText(maxEarly(it))||'Zadanie startuje od razu po poprzednim')}
 
 function guardDone(){if(!S.run||S.run.asking)return;nextTask(true)}
 function nextTask(manual){const r=S.run;const it=r.items[r.idx];const actual=(Date.now()-r.taskStart)/1000;
@@ -642,7 +650,7 @@ function renderGuard(){const el=$('guard');const r=S.run;setTimeout(()=>el.query
   ensurePlanEnds(r);const it=r.items[r.idx];const nx=r.items[r.idx+1];const nt=nx&&S.tasks.find(x=>x.id===nx.taskId);
   el.innerHTML=`${r.lateMsg?`<div class="card" style="background:#7f1d1d;color:#fff;text-align:center;margin-top:0">⚠️ ${esc(r.lateMsg)}</div>`:''}${r.planMsg?`<div class="card" style="background:#78350f;color:#fff;text-align:center;margin-top:0" onclick="openTravelHistory()">🔄 ${esc(r.planMsg)}</div>`:''}
   <div style="text-align:center"><div class="mut">Zadanie ${r.idx+1} z ${r.items.length}</div><h2 style="font-size:28px;margin:4px 0">${r.waiting?'⏳ ':''}${esc(curName())} <button class="ghost" style="font-size:16px;padding:2px 6px" onclick="openRunItem(${r.idx})" title="Zmień czas trwania">✎</button></h2>
-  ${r.waiting?`<div>Czeka na swoją godzinę: <b style="color:var(--acc);font-size:20px">${hhmm(r.taskStart)}</b></div>`:`<div>Koniec wg planu: <b style="color:var(--acc);font-size:20px">${hhmm(it.planEnd)}</b></div>`}<div class="mut" id="gProj"></div></div>
+  ${r.waiting?`<div>${maxEarly(it)?`Start najwcześniej ${maxEarly(it)} min przed planem`:'Czeka na swoją godzinę'}: <b style="color:var(--acc);font-size:20px">${hhmm(r.taskStart)}</b></div>`:`<div>Koniec wg planu: <b style="color:var(--acc);font-size:20px">${hhmm(it.planEnd)}</b></div>`}<div class="mut" id="gProj"></div></div>
   <div class="ring"><svg width="240" height="240"><circle cx="120" cy="120" r="108" stroke="#273449" stroke-width="14" fill="none"/><circle id="arc" cx="120" cy="120" r="108" stroke="var(--acc)" stroke-width="14" fill="none" stroke-linecap="round" stroke-dasharray="678.6" stroke-dashoffset="0"/></svg>
   <div class="c">${r.waiting?'<div class="mut">start za</div>':''}<div class="big" id="gLeft">–</div><div class="mut">${r.waiting?`potem ${fmtMin(it.sec)}`:`z ${fmtDur(it.sec)}`}</div></div></div>
   <div class="card" id="shPanel" style="display:none;border:1px solid var(--bad)"><b>⏩ Jesteś po czasie – skróć zadanie</b>
