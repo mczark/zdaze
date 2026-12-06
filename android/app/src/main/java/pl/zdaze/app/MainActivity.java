@@ -47,8 +47,9 @@ public class MainActivity extends Activity {
     private TextToSpeech tts;
     private boolean ttsReady = false;
     private SpeechRecognizer recognizer;
+    private volatile long soundingUntil = 0;
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { silenceVoice(); }
+        @Override public void onReceive(Context c, Intent i) { silenceAll(); }
     };
     private boolean pageLoaded = false, pendingAlarm = false, pendingTest = false, pendingRunEnd = false;
 
@@ -116,24 +117,29 @@ public class MainActivity extends Activity {
         handleIntent(getIntent());
     }
 
+    private boolean isSounding() {
+        return (tts != null && ttsReady && tts.isSpeaking()) || System.currentTimeMillis() < soundingUntil;
+    }
+
     /**
-     * Natychmiastowe wyciszenie komunikatu głosowego – jak wyciszanie dzwoniącego telefonu.
-     * Przycisk głośności działa tylko, gdy aplikacja jest na wierzchu i coś właśnie mówi
+     * Natychmiastowe wyciszenie głosu i sygnałów – jak wyciszanie dzwoniącego telefonu.
+     * Przycisk głośności działa tylko, gdy aplikacja jest na wierzchu i coś właśnie brzmi
      * (w innym wypadku zmienia głośność jak zwykle). Przycisk zasilania (wygaszenie ekranu)
-     * wycisza także wtedy, gdy aplikacja jest w tle. Kolejne komunikaty nadal będą odczytane.
+     * wycisza także wtedy, gdy aplikacja jest w tle. Kolejne komunikaty nadal będą odtworzone.
      */
-    private void silenceVoice() {
-        if (tts == null || !ttsReady || !tts.isSpeaking()) return;
+    private void silenceAll() {
+        if (!isSounding()) return;
+        soundingUntil = 0;
         // Najpierw unieważnij kolejkę w JS, dopiero potem stop() – onStop zwalnia następny komunikat.
-        js("window.__silenceVoice&&window.__silenceVoice()");
-        tts.stop();
+        js("window.__silence&&window.__silence()");
+        if (tts != null && ttsReady) tts.stop();
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
-        if ((k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) && tts != null && ttsReady && tts.isSpeaking()) {
-            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) silenceVoice();
+        if ((k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) && isSounding()) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) silenceAll();
             return true;
         }
         return super.dispatchKeyEvent(e);
@@ -245,6 +251,9 @@ public class MainActivity extends Activity {
             p.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f);
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, p, id);
         }
+
+        @JavascriptInterface
+        public void soundingUntil(double ts) { soundingUntil = (long) ts; }
 
         @JavascriptInterface
         public void listen(final String lang, final boolean partial) {
