@@ -4,7 +4,10 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.NotificationManager;
 import android.content.ClipData;
+import android.content.BroadcastReceiver;
 import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.IntentFilter;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
@@ -21,6 +24,7 @@ import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -43,6 +47,9 @@ public class MainActivity extends Activity {
     private TextToSpeech tts;
     private boolean ttsReady = false;
     private SpeechRecognizer recognizer;
+    private final BroadcastReceiver screenOff = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { silenceVoice(); }
+    };
     private boolean pageLoaded = false, pendingAlarm = false, pendingTest = false, pendingRunEnd = false;
 
     @Override
@@ -95,13 +102,41 @@ public class MainActivity extends Activity {
                     @Override public void onStart(String id) {}
                     @Override public void onDone(String id) { js("window.__ttsDone(" + JSONObject.quote(id) + ")"); }
                     @Override public void onError(String id) { js("window.__ttsDone(" + JSONObject.quote(id) + ")"); }
+                    @Override public void onStop(String id, boolean interrupted) { js("window.__ttsDone(" + JSONObject.quote(id) + ")"); }
                 });
                 ttsReady = true;
             }
         });
 
+        IntentFilter screenOffFilter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenOff, screenOffFilter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(screenOff, screenOffFilter);
+
         askPermissions();
         handleIntent(getIntent());
+    }
+
+    /**
+     * Natychmiastowe wyciszenie komunikatu głosowego – jak wyciszanie dzwoniącego telefonu.
+     * Przycisk głośności działa tylko, gdy aplikacja jest na wierzchu i coś właśnie mówi
+     * (w innym wypadku zmienia głośność jak zwykle). Przycisk zasilania (wygaszenie ekranu)
+     * wycisza także wtedy, gdy aplikacja jest w tle. Kolejne komunikaty nadal będą odczytane.
+     */
+    private void silenceVoice() {
+        if (tts == null || !ttsReady || !tts.isSpeaking()) return;
+        // Najpierw unieważnij kolejkę w JS, dopiero potem stop() – onStop zwalnia następny komunikat.
+        js("window.__silenceVoice&&window.__silenceVoice()");
+        tts.stop();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int k = e.getKeyCode();
+        if ((k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) && tts != null && ttsReady && tts.isSpeaking()) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) silenceVoice();
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
     }
 
     private void askPermissions() {
@@ -195,6 +230,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        unregisterReceiver(screenOff);
         if (tts != null) tts.shutdown();
         if (recognizer != null) recognizer.destroy();
         super.onDestroy();

@@ -169,8 +169,10 @@ let voicePL=null;
 function pickVoice(){const v=speechSynthesis.getVoices();voicePL=v.find(x=>x.lang&&x.lang.toLowerCase().startsWith('pl'))||null}
 if('speechSynthesis' in window){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
 /* Komunikaty głosowe w kolejce: nowy czeka, aż poprzedni się skończy (nic nie jest ucinane) */
-let sayChain=Promise.resolve();
-function say(t){if(sndMode()!=='all')return Promise.resolve();const p=sayChain.then(()=>sayNow(t));sayChain=p.catch(()=>{});return p}
+let sayChain=Promise.resolve(),sayGen=0;
+function say(t){if(sndMode()!=='all')return Promise.resolve();const g=sayGen,p=sayChain.then(()=>g===sayGen?sayNow(t):undefined);sayChain=p.catch(()=>{});return p}
+/* Natychmiastowe wyciszenie (boczny przycisk w Androidzie): ucina bieżący komunikat i te w kolejce; kolejne będą mówione normalnie */
+window.__silenceVoice=()=>{sayGen++;if(!N)try{speechSynthesis.cancel()}catch(e){}toast('🔇 Komunikat wyciszony',1500)};
 function sayNow(t){const limit=Math.max(6000,t.length*110);return new Promise(res=>{if(sndMode()!=='all')return res();if(N){const id=uid();nCb.tts[id]=res;N.speak(t,id);setTimeout(res,limit);return}if(!('speechSynthesis' in window))return res();const u=new SpeechSynthesisUtterance(t);
   u.lang=S.settings.lang;if(voicePL)u.voice=voicePL;u.volume=1;u.rate=1;u.onend=u.onerror=()=>res();speechSynthesis.speak(u);setTimeout(res,limit)})}
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;const HAS_SR=!!(N||SR);
