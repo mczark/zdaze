@@ -154,23 +154,31 @@ function makeRec(o){
 
 /* ========== DŹWIĘK ========== */
 let AC=null;
+const liveTones=new Set();let soundUntil=0;
+/* Natywna część musi wiedzieć, czy coś brzmi, by przechwycić przycisk głośności (inaczej zmienia on głośność) */
+function markSound(ms){soundUntil=Math.max(soundUntil,Date.now()+ms);if(N)N.soundingUntil(soundUntil)}
+function killTones(){liveTones.forEach(o=>{try{o._g.gain.cancelScheduledValues(0);o._g.gain.value=0;o.stop()}catch(e){}});liveTones.clear();soundUntil=0;if(N)N.soundingUntil(0)}
 function audio(){if(!AC){AC=new (window.AudioContext||window.webkitAudioContext)()}if(AC.state==='suspended')AC.resume();return AC}
 function tone(freq,dur,when=0,vol=.6,type='sine'){if(sndMode()==='none')return;const a=audio(),o=a.createOscillator(),g=a.createGain();o.type=type;o.frequency.value=freq;
   const t=a.currentTime+when;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.01);g.gain.setValueAtTime(vol,t+dur-.03);g.gain.linearRampToValueAtTime(0,t+dur);
-  o.connect(g).connect(a.destination);o.start(t);o.stop(t+dur+.02)}
+  o.connect(g).connect(a.destination);o.start(t);o.stop(t+dur+.02);
+  o._g=g;liveTones.add(o);o.onended=()=>liveTones.delete(o);markSound((when+dur)*1000)}
 const beep3=()=>{for(let i=0;i<3;i++)tone(1200,.12,i*.25,.7,'square')};
 const beepLong=()=>{tone(880,1.6,0,1,'square');tone(440,1.6,0,.5,'square')};
 let ringT=null;
-function startRing(){$('wake').classList.add('on');let n=0;const f=()=>{if(n++>=3){stopRing();return}for(let i=0;i<4;i++)tone(988,.15,i*.2,1,'square')};f();ringT=setInterval(f,1500)}
-function stopRing(){clearInterval(ringT);ringT=null;$('wake').classList.remove('on');if(S.run&&!S.run.announced){S.run.announced=true;save();announce()}}
+function startRing(){$('wake').classList.add('on');markSound(5500);let n=0;const f=()=>{if(n++>=3){stopRing();return}for(let i=0;i<4;i++)tone(988,.15,i*.2,1,'square')};f();ringT=setInterval(f,1500)}
+function stopRing(){clearInterval(ringT);ringT=null;soundUntil=0;if(N)N.soundingUntil(0);$('wake').classList.remove('on');if(S.run&&!S.run.announced){S.run.announced=true;save();announce()}}
 
 /* ========== MOWA ========== */
 let voicePL=null;
 function pickVoice(){const v=speechSynthesis.getVoices();voicePL=v.find(x=>x.lang&&x.lang.toLowerCase().startsWith('pl'))||null}
 if('speechSynthesis' in window){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
 /* Komunikaty głosowe w kolejce: nowy czeka, aż poprzedni się skończy (nic nie jest ucinane) */
-let sayChain=Promise.resolve();
-function say(t){if(sndMode()!=='all')return Promise.resolve();const p=sayChain.then(()=>sayNow(t));sayChain=p.catch(()=>{});return p}
+let sayChain=Promise.resolve(),sayGen=0;
+function say(t){if(sndMode()!=='all')return Promise.resolve();const g=sayGen,p=sayChain.then(()=>g===sayGen?sayNow(t):undefined);sayChain=p.catch(()=>{});return p}
+/* Wyciszenie bocznym przyciskiem (Android): przełącza na stałe w tryb 🔇 i ucina to, co brzmi (głos, kolejka, sygnały;
+   budzik „Pobudka!” kończy jak dotknięcie). Głos lub sygnały przywraca się ikoną w nagłówku. */
+window.__silence=()=>{sayGen++;killTones();if(!N)try{speechSynthesis.cancel()}catch(e){}setSound('none');if(ringT)stopRing()};
 function sayNow(t){const limit=Math.max(6000,t.length*110);return new Promise(res=>{if(sndMode()!=='all')return res();if(N){const id=uid();nCb.tts[id]=res;N.speak(t,id);setTimeout(res,limit);return}if(!('speechSynthesis' in window))return res();const u=new SpeechSynthesisUtterance(t);
   u.lang=S.settings.lang;if(voicePL)u.voice=voicePL;u.volume=1;u.rate=1;u.onend=u.onerror=()=>res();speechSynthesis.speak(u);setTimeout(res,limit)})}
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;const HAS_SR=!!(N||SR);
