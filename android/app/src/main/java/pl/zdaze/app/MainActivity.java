@@ -123,9 +123,10 @@ public class MainActivity extends Activity {
 
     /**
      * Natychmiastowe wyciszenie głosu i sygnałów – jak wyciszanie dzwoniącego telefonu.
+     * Aplikacja przechodzi na stałe w tryb wyciszony (🔇); przywraca się go ikoną w nagłówku.
      * Przycisk głośności działa tylko, gdy aplikacja jest na wierzchu i coś właśnie brzmi
      * (w innym wypadku zmienia głośność jak zwykle). Przycisk zasilania (wygaszenie ekranu)
-     * wycisza także wtedy, gdy aplikacja jest w tle. Kolejne komunikaty nadal będą odtworzone.
+     * wycisza także wtedy, gdy aplikacja jest w tle.
      */
     private void silenceAll() {
         if (!isSounding()) return;
